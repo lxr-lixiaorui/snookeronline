@@ -1,0 +1,28 @@
+{
+  "name": "pcol-snooker-online",
+  "version": "1.0.0",
+  "description": "Faithful clean-room recreation of PCOL Snooker with 2-player online multiplayer",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "tsx watch src/server/index.ts",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "npm run build:client && npm run build:server",
+    "start": "node dist-server/server/index.js",
+    "test:fidelity": "tsx tests/verify_fidelity.ts",
+    "test:mp": "tsx tests/verify_multiplayer.ts",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^7.46.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}
