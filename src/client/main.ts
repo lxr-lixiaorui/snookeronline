@@ -214,21 +214,14 @@ class PCOLApp {
 
     this.ui.setMuteIcon(this.audio.isMuted());
 
-    // Bind simulator events for audio + camera follow
-    this.sim.onEvent((event, ballIndex, extra) => {
+    // Bind simulator events for audio & replay (keep camera rock-steady on impact — no dizzying ball whip!)
+    this.sim.onEvent((event, _ballIndex, extra) => {
       if (event === 'sfx_bb') {
         this.audio.playBallClick(extra ?? 1);
         this.replay.recordAudio('bb', extra ?? 1);
       } else if (event === 'sfx_cushion') {
         this.audio.playCushionThud(extra ?? 1);
         this.replay.recordAudio('cushion', extra ?? 1);
-      } else if (event === SimEvent.FIRST_KISS) {
-        if (this.gState === GameState.SIMULATING && this.personCue.stateRatio < 0.25 && !this.isAITurn()) {
-          const hitBall = this.sim.getBallAtIndex(ballIndex);
-          if (hitBall?.active) this.personCue.followBall(hitBall);
-        }
-      } else if (event === SimEvent.PREPOT) {
-        this.personCue.followBall(null);
       } else if (event === SimEvent.POTTED) {
         this.audio.playPocketDrop();
         this.replay.recordAudio('pot', 1);
@@ -617,7 +610,7 @@ class PCOLApp {
           this.view.hideGunsight();
           this.lastPrediction = null;
           this.standUpDelay = -1;
-          this.personCue.followBall(this.sim.getBallAtIndex(0));
+          this.personCue.resetLookAt();
 
           const f32 = new Float32Array(msg.strokeVars);
           const cuePower = Math.min(1, Math.sqrt(f32[6] / 105));
@@ -969,7 +962,7 @@ class PCOLApp {
           this.net.sendShoot(sv);
         },
         () => {
-          this.standUpDelay = 0.45;
+          this.standUpDelay = 0.2;
         }
       );
       this.ui.hideMessage();
@@ -995,12 +988,14 @@ class PCOLApp {
         this.startReplayCapture();
         this.replay.recordAudio('cue', pwr);
         this.sim.stroke(sv);
+        // Stay anchored calmly at the shot spot and gently look toward table center —
+        // never strap the camera to the speeding cue ball!
         if (!isAI) {
-          this.personCue.followBall(this.sim.getBallAtIndex(0));
+          this.personCue.resetLookAt();
         }
       },
       () => {
-        if (!isAI) this.standUpDelay = 0.5;
+        if (!isAI) this.standUpDelay = 0.2;
       }
     );
   }
@@ -1262,8 +1257,10 @@ class PCOLApp {
     }
 
     // 6. Camera & Cue stick update
+    // Keep camera/stick anchor frozen at the shot origin while balls are rolling (prevents
+    // violently riding the cue ball at 10+ m/s and keeps the follow-through physically planted!).
     const cueBall = this.sim.getBallAtIndex(0);
-    if (cueBall?.active) {
+    if (cueBall?.active && this.gState !== GameState.SIMULATING) {
       this.personCue.setCueBallPosition(
         cueBall.states.position.x,
         cueBall.states.position.y,
