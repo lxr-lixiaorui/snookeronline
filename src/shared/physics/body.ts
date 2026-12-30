@@ -133,9 +133,9 @@ export class Body {
     if (this.asleep) return;
     this.v.addScaled(this.acc, dt);
     if (this.rfPower !== 0) {
+      const w = this.w;
       const rfLen = this.rfDir.length();
       if (rfLen > Vec3.EPSILON) {
-        const w = this.w;
         const rfScale = this.rfPower / rfLen;
         // Scale horizontal roll axes proportionally so diagonal shots NEVER hook sideways near rest!
         const wHorizSq = w.x * w.x + w.z * w.z;
@@ -147,9 +147,12 @@ export class Body {
           w.z *= next;
         }
         // Realistic felt pivoting/drilling friction decays vertical sidespin (w.y) cleanly during table contact
-        // so stationary balls never spin in place for ~28s keeping turns/AI hanging!
-        // Still keeps plenty of sidespin (~12-16 rad/s^2 decel) for cushion throw & English shots.
         const ay = Math.max(0.28, Math.abs(this.rfDir.y * rfScale));
+        w.y = w.y > ay ? w.y - ay : w.y < -ay ? w.y + ay : 0;
+      } else {
+        // Pure vertical sidespin while resting dead still on felt (v=0, wx=wz=0 => rfDir=0!):
+        // without this branch, spinning in place hangs the turn for 20-30s!
+        const ay = 0.28;
         w.y = w.y > ay ? w.y - ay : w.y < -ay ? w.y + ay : 0;
       }
       this.rfPower = 0;

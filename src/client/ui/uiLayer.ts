@@ -591,7 +591,7 @@ export class UILayer {
     prefillCode = ''
   ): void {
     if (room) {
-      const shareUrl = `${window.location.origin}${window.location.pathname}?room=${room.code}`;
+      const shareUrl = `${window.location.origin}/${room.code}`;
       const seatsHtml = [0, 1]
         .map((slot) => {
           const p = room.players.find((pl) => pl.slot === slot);
@@ -672,7 +672,7 @@ export class UILayer {
           </div>
           <div class="room-row">
             <div class="room-input-wrap">
-              <input class="online-input" data-code maxlength="6" value="${escapeHtml(prefillCode)}" placeholder="E.G. SNK482" autocomplete="off" />
+              <input class="online-input" data-code maxlength="4" value="${escapeHtml(prefillCode)}" placeholder="E.G. K7M2" autocomplete="off" />
               <button type="button" class="room-dd-toggle" data-toggle-rooms title="Show open rooms">▾</button>
             </div>
             <button class="default-button primary" data-join>JOIN</button>
@@ -754,7 +754,7 @@ export class UILayer {
     box.querySelector('[data-join]')?.addEventListener('click', () => {
       const code = codeInput.value.trim().toUpperCase();
       if (code.length < 4) {
-        this.openOnlineLobby(null, false, 'Please enter a valid room code.', code);
+        this.openOnlineLobby(null, false, 'Please enter a 4-character room code.', code);
         return;
       }
       this.actions.onJoinRoom(code, saveName());

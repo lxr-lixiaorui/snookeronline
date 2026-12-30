@@ -62,12 +62,7 @@ export class NetworkClient {
           this.room = msg.room;
           this.yourSlot = msg.yourSlot;
           this.reconnectToken = msg.reconnectToken;
-          try {
-            sessionStorage.setItem('pcol_room', msg.room.code);
-            sessionStorage.setItem('pcol_token', msg.reconnectToken);
-          } catch {
-            // ignore
-          }
+          this.saveToken(msg.room.code, msg.reconnectToken);
         } else if (msg.type === 'room_updated' || msg.type === 'game_start') {
           this.room = msg.room;
         }
@@ -144,16 +139,50 @@ export class NetworkClient {
     this.send({ type: 'cancel_quick_match' });
   }
 
-  public leaveRoom(): void {
-    this.send({ type: 'leave_room' });
-    this.room = null;
-    this.reconnectToken = null;
+  private readTokenMap(): Record<string, string> {
     try {
-      sessionStorage.removeItem('pcol_room');
-      sessionStorage.removeItem('pcol_token');
+      const raw = localStorage.getItem('pcol_room_tokens');
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveToken(code: string, token: string): void {
+    try {
+      const map = this.readTokenMap();
+      map[code.toUpperCase()] = token;
+      localStorage.setItem('pcol_room_tokens', JSON.stringify(map));
     } catch {
       // ignore
     }
+  }
+
+  public getSavedToken(code: string): string | null {
+    return this.readTokenMap()[code.toUpperCase()] ?? null;
+  }
+
+  public clearSavedToken(code: string): void {
+    try {
+      const map = this.readTokenMap();
+      delete map[code.toUpperCase()];
+      localStorage.setItem('pcol_room_tokens', JSON.stringify(map));
+    } catch {
+      // ignore
+    }
+  }
+
+  public async reconnect(code: string, token: string): Promise<void> {
+    await this.connect();
+    this.send({ type: 'reconnect', code, token });
+  }
+
+  public leaveRoom(): void {
+    const prevCode = this.room?.code;
+    this.send({ type: 'leave_room' });
+    this.room = null;
+    this.reconnectToken = null;
+    if (prevCode) this.clearSavedToken(prevCode);
   }
 
   public sendRespot(x: number, z: number): void {

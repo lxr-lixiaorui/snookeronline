@@ -57,6 +57,7 @@ class PCOLApp {
   private aiShootTimer = -1;
   private breakerCounter = 0;
 
+  private pendingReconnectCode: string | null = null;
   private standUpDelay = -1;
   private inHandHover: { x: number; z: number; valid: boolean } | null = null;
   private homeOrbitAngle = -Math.PI * 0.4;
@@ -242,10 +243,21 @@ class PCOLApp {
     this.view.setTargetOpacity(1);
     this.enterHome();
 
-    // Auto-open join modal if URL has ?room=CODE
-    const urlCode = new URLSearchParams(window.location.search).get('room');
-    if (urlCode) {
-      this.ui.openOnlineLobby(null, false, undefined, urlCode.toUpperCase().slice(0, 6));
+    // Auto-join / auto-reconnect if URL is /CODE (4 chars) or legacy ?room=CODE
+    const pathMatch = window.location.pathname.match(/^\/([A-Za-z0-9]{4})\/?$/);
+    const rawUrlCode = pathMatch?.[1] ?? new URLSearchParams(window.location.search).get('room') ?? '';
+    const urlCode = rawUrlCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (urlCode.length === 4) {
+      const savedToken = this.net.getSavedToken(urlCode);
+      if (savedToken) {
+        this.pendingReconnectCode = urlCode;
+        void this.net.reconnect(urlCode, savedToken).catch(() => {
+          this.pendingReconnectCode = null;
+          this.ui.openOnlineLobby(null, false, 'Could not reconnect to server.', urlCode);
+        });
+      } else {
+        this.ui.openOnlineLobby(null, false, undefined, urlCode);
+      }
     }
 
     this.view.engine.runRenderLoop(() => this.tick());
@@ -531,7 +543,13 @@ class PCOLApp {
           break;
 
         case 'error':
-          if (this.ui.openModalKind === 'online') {
+          if (this.pendingReconnectCode && (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'INVALID_TOKEN')) {
+            const failedCode = this.pendingReconnectCode;
+            this.pendingReconnectCode = null;
+            this.net.clearSavedToken(failedCode);
+            this.setRoomUrl(null);
+            this.ui.openOnlineLobby(null, false, msg.message, failedCode);
+          } else if (this.ui.openModalKind === 'online') {
             this.ui.openOnlineLobby(null, false, msg.message);
           } else {
             this.ui.showMessage('ERROR', msg.message, 'error', 3.5);
@@ -543,6 +561,8 @@ class PCOLApp {
           break;
 
         case 'room_joined':
+          this.pendingReconnectCode = null;
+          this.setRoomUrl(msg.room.code);
           if (msg.room.status === 'waiting') {
             this.ui.openOnlineLobby(msg.room, false);
           }
@@ -559,6 +579,7 @@ class PCOLApp {
         case 'game_start':
           this.mode = 'online';
           this.localSlot = this.net.yourSlot;
+          this.setRoomUrl(msg.room.code);
           this.players = msg.players;
           this.gCtx = msg.gContext;
           this.sim.applySnapshot(msg.world, true);
@@ -569,6 +590,8 @@ class PCOLApp {
           this.waitingForServerResult = false;
           this.remoteAimPose = null;
           this.ai = null;
+          this.standUpDelay = -1;
+          this.personCue.cancelTipMotion();
           this.personCue.gotoStand(true);
           this.personCue.resetLookAt();
           this.startCamTransition(1.1);
@@ -644,6 +667,7 @@ class PCOLApp {
           this.sim.applySnapshot(msg.world, true);
           this.waitingForServerResult = false;
           this.replay.stop(this.view.pockets);
+          this.personCue.cancelTipMotion();
           this.personCue.followBall(null);
           this.standUpDelay = -1;
           if (this.personCue.isAiming) this.personCue.gotoStand();
@@ -698,14 +722,19 @@ class PCOLApp {
           }
           break;
 
-        case 'opponent_disconnected':
+        case 'opponent_disconnected': {
+          const waitLabel =
+            msg.graceSeconds >= 120
+              ? `${Math.round(msg.graceSeconds / 60)}m`
+              : `${msg.graceSeconds}s`;
           this.ui.showMessage(
             'OPPONENT DISCONNECTED',
-            `Waiting up to ${msg.graceSeconds}s for reconnection…`,
+            `Room stays open for ${waitLabel}. They can reopen the link to resume.`,
             'warning',
             10
           );
           break;
+        }
 
         case 'opponent_reconnected':
           this.ui.showMessage('OPPONENT RECONNECTED', 'Match resumed.', 'success', 3);
@@ -768,8 +797,20 @@ class PCOLApp {
     Vector3.LerpToRef(this.camFromLook, targetLook, e, targetLook);
   }
 
+  private setRoomUrl(code: string | null): void {
+    try {
+      const target = code ? `/${code.toUpperCase()}` : '/';
+      if (window.location.pathname !== target || window.location.search) {
+        window.history.replaceState(null, '', target);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   private enterHome(): void {
     this.startCamTransition(0.95);
+    this.setRoomUrl(null);
     this.mode = 'home';
     this.subMode = 'gaming';
     this.gState = GameState.NO_GAME;

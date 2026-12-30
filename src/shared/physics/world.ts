@@ -525,14 +525,24 @@ export class WorldClient extends World {
       if (!ctx.impactOccured) {
         ctx.impactV1.copy(cueBall.v);
       }
+      // Track target ball's live post-impact position/speed BEFORE it can fall off the
+      // ground-only simplifiedMeshBody (which otherwise zeroes vSq and hides the yellow guide!).
+      if (ctx.hasImpactTarget && ctx.b2 && ctx.b2.active) {
+        ctx.target.copy(ctx.b2.position);
+        if (ctx.b2.vSq > ctx.targetVSq) {
+          ctx.targetVSq = ctx.b2.vSq;
+        }
+      }
       if (cueBall.getMotion() < PHYSICS.predictionStopMotion) break;
     }
 
     ctx.cue.copy(cueBall.position);
     ctx.cueVSq = cueBall.vSq;
-    if (ctx.hasImpactTarget && ctx.b2) {
+    if (ctx.hasImpactTarget && ctx.b2 && ctx.b2.active) {
       ctx.target.copy(ctx.b2.position);
-      ctx.targetVSq = ctx.b2.vSq;
+      if (ctx.b2.vSq > ctx.targetVSq) {
+        ctx.targetVSq = ctx.b2.vSq;
+      }
     }
 
     for (let i = 0; i < this.balls.length; i++) {

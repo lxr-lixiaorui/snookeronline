@@ -28,11 +28,12 @@ export interface BuiltRoom {
 function buildSweptProfileMesh(
   name: string,
   path: Array<[number, number]>,
-  outwardSign: number, // +1 = outward away from table center
+  outwardSign: number, // +1 = outward away from centerRef (default table origin [0,0])
   profile: Array<[number, number]>, // (offset along outward normal, absolute Y)
   scene: Scene,
   uvScale = 0.65,
-  closedEnds = false
+  closedEnds = false,
+  centerRef: [number, number] = [0, 0]
 ): Mesh {
   const np = path.length;
   const nr = profile.length;
@@ -40,10 +41,12 @@ function buildSweptProfileMesh(
   const uvs: number[] = [];
   const indices: number[] = [];
 
-  // Compute outward normals deterministically: if explicit centerRef given, face away from centerRef; else away from table origin (0,0)!
+  // Compute outward normals deterministically away from table origin (0,0),
+  // tracking whether the majority of normals flipped relative to (-tz, tx) so triangle
+  // winding (and therefore computed vertex normals & shading!) stays consistent on ALL 4 sides!
   const normals: Array<[number, number]> = [];
   const cumLen: number[] = [0];
-  const refX = outwardSign === 999 ? 0 : 0;
+  let flipCount = 0;
   for (let i = 0; i < np; i++) {
     if (i > 0) {
       cumLen.push(cumLen[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
@@ -56,25 +59,26 @@ function buildSweptProfileMesh(
     tx /= tl; tz /= tl;
     let nx = -tz;
     let nz = tx;
-    // Flip automatically so normal points outward from table center (0, 0)!
-    const dotOrigin = nx * path[i][0] + nz * path[i][1];
-    if (outwardSign === -2) {
-      // keep provided orientation
-    } else if (dotOrigin < 0) {
+    // Flip automatically so normal points outward from centerRef (table center for rails, pocket center for arches!)
+    const rx = path[i][0] - centerRef[0];
+    const rz = path[i][1] - centerRef[1];
+    const dotOrigin = nx * rx + nz * rz;
+    if (outwardSign !== -2 && dotOrigin < 0) {
       nx = -nx; nz = -nz;
+      flipCount++;
     }
-    void refX;
     if (i > 0 && i < np - 1) {
       const d1x = path[i][0] - path[i - 1][0], d1z = path[i][1] - path[i - 1][1];
       const l1 = Math.hypot(d1x, d1z) || 1;
       let n1x = -d1z / l1, n1z = d1x / l1;
-      if (n1x * path[i][0] + n1z * path[i][1] < 0) { n1x = -n1x; n1z = -n1z; }
+      if (outwardSign !== -2 && n1x * rx + n1z * rz < 0) { n1x = -n1x; n1z = -n1z; }
       const dot = nx * n1x + nz * n1z;
       const miter = dot > 0.45 ? Math.min(1.45, 1 / dot) : 1;
       nx *= miter; nz *= miter;
     }
     normals.push([nx, nz]);
   }
+  const invertWinding = flipCount > np / 2;
 
   for (let i = 0; i < np; i++) {
     const [px, pz] = path[i];
@@ -93,11 +97,15 @@ function buildSweptProfileMesh(
       const b = a + 1;
       const c = (i + 1) * nr + j;
       const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+      if (invertWinding) {
+        indices.push(a, b, c, b, d, c);
+      } else {
+        indices.push(a, c, b, b, c, d);
+      }
     }
   }
 
-  // Optional simple fan caps at ends
+  // Optional simple fan caps at ends (winding matches main sweep)
   if (closedEnds && nr >= 3) {
     const cStart = positions.length / 3;
     let sx = 0, sy = 0, sz = 0;
@@ -107,7 +115,8 @@ function buildSweptProfileMesh(
     positions.push(sx / nr, sy / nr, sz / nr);
     uvs.push(0.5, 0.5);
     for (let j = 0; j < nr - 1; j++) {
-      indices.push(cStart, j, j + 1);
+      if (invertWinding) indices.push(cStart, j + 1, j);
+      else indices.push(cStart, j, j + 1);
     }
     const base = (np - 1) * nr;
     const cEnd = positions.length / 3;
@@ -118,7 +127,8 @@ function buildSweptProfileMesh(
     positions.push(sx / nr, sy / nr, sz / nr);
     uvs.push(0.5, 0.5);
     for (let j = 0; j < nr - 1; j++) {
-      indices.push(cEnd, base + j + 1, base + j);
+      if (invertWinding) indices.push(cEnd, base + j, base + j + 1);
+      else indices.push(cEnd, base + j + 1, base + j);
     }
   }
 
@@ -366,22 +376,22 @@ export function buildClubRoomAndTable(scene: Scene, assets: ProceduralAssets): B
   };
 
   // Exact curved cushion jaw paths matching our 60-quad physics contour!
-  // +Z long rail left (-X -> middle pocket)
+  // +Z long rail left (-X -> middle pocket, exact WPBSA-tuned 90mm middle throat!)
   const longZP_L: Array<[number, number]> = [
     ...sampleQuadBezier([-1.7503, 0.9219], [-1.7056, 0.9000], [-1.6714, 0.8966], 6),
-    [-0.1026, 0.8966],
-    ...sampleQuadBezier([-0.0789, 0.9022], [-0.0557, 0.9256], [-0.046, 0.960], 6),
+    [-0.0820, 0.8966],
+    ...sampleQuadBezier([-0.0620, 0.9025], [-0.0450, 0.9200], [-0.0425, 0.950], 6),
   ];
-  const woodZP_L: Array<[number, number]> = [[-1.70, 0.8966], [-0.088, 0.8966]];
+  const woodZP_L: Array<[number, number]> = [[-1.70, 0.8966], [-0.072, 0.8966]];
   makeRailSegment('ZPL', longZP_L, woodZP_L, 1);
 
   // +Z long rail right (middle pocket -> +X)
   const longZP_R: Array<[number, number]> = [
-    ...sampleQuadBezier([0.046, 0.960], [0.0557, 0.9256], [0.0789, 0.9022], 6),
-    [0.1026, 0.8966],
+    ...sampleQuadBezier([0.0425, 0.950], [0.0450, 0.9200], [0.0620, 0.9025], 6),
+    [0.0820, 0.8966],
     ...sampleQuadBezier([1.6714, 0.8966], [1.7056, 0.9000], [1.7503, 0.9219], 6),
   ];
-  const woodZP_R: Array<[number, number]> = [[0.088, 0.8966], [1.70, 0.8966]];
+  const woodZP_R: Array<[number, number]> = [[0.072, 0.8966], [1.70, 0.8966]];
   makeRailSegment('ZPR', longZP_R, woodZP_R, 1);
 
   // -Z long rail left (mirrored Z)
@@ -394,11 +404,10 @@ export function buildClubRoomAndTable(scene: Scene, assets: ProceduralAssets): B
   const woodZN_R: Array<[number, number]> = woodZP_R.map(([x, z]) => [x, -z]);
   makeRailSegment('ZNR', longZN_R, woodZN_R, -1);
 
-  // +X short top rail
+  // +X short top rail (strictly symmetric around Z=0 so neither corner pocket gets clipped!)
   const shortXP: Array<[number, number]> = [
     ...sampleQuadBezier([1.8219, -0.8501], [1.7986, -0.8035], [1.7970, -0.7473], 6),
-    [1.7970, 0.7473],
-    ...sampleQuadBezier([1.7986, 0.8035], [1.8219, 0.8501], [1.840, 0.870], 6),
+    ...sampleQuadBezier([1.7970, 0.7473], [1.7986, 0.8035], [1.8219, 0.8501], 6),
   ];
   const woodXP: Array<[number, number]> = [[1.797, -0.77], [1.797, 0.77]];
   makeRailSegment('XP', shortXP, woodXP, 1);
@@ -487,11 +496,13 @@ export function buildClubRoomAndTable(scene: Scene, assets: ProceduralAssets): B
     const arcPts: Array<[number, number]> = cornerArcBase.map(([x, z]) => [x * sx, z * sz]);
     if (sx * sz < 0) arcPts.reverse();
 
-    const fall = buildSweptProfileMesh(`cornerLeatherFall_${i}`, arcPts, 1, leatherArchProfile, scene, 2.0, true);
+    const pCenter: [number, number] = [sx * 1.825, sz * 0.925];
+
+    const fall = buildSweptProfileMesh(`cornerLeatherFall_${i}`, arcPts, 1, leatherArchProfile, scene, 2.0, true, pCenter);
     fall.material = leatherMat;
     fall.parent = root;
 
-    const collar = buildSweptProfileMesh(`cornerBrassCollar_${i}`, arcPts, 1, brassArchProfile, scene, 1.5, true);
+    const collar = buildSweptProfileMesh(`cornerBrassCollar_${i}`, arcPts, 1, brassArchProfile, scene, 1.5, true, pCenter);
     collar.material = brassMat;
     collar.parent = root;
 
@@ -508,7 +519,9 @@ export function buildClubRoomAndTable(scene: Scene, assets: ProceduralAssets): B
       1,
       [[0.000, bedY + 0.032], [0.000, bedY - 0.14]],
       scene,
-      1.0
+      1.0,
+      false,
+      pCenter
     );
     dropWall.material = recessMat;
     dropWall.parent = root;
@@ -520,27 +533,27 @@ export function buildClubRoomAndTable(scene: Scene, assets: ProceduralAssets): B
     netCup.parent = root;
   }
 
-  // Exact +Z middle pocket physics contour from tableGeometry.ts
+  // Exact +Z middle pocket physics contour (90mm standard tournament throat!)
   const midArcBase: Array<[number, number]> = [
-    [-0.0557, 0.9256],
-    [-0.0427, 0.9865],
-    [-0.0225, 1.0047],
-    [0.0225, 1.0047],
-    [0.0427, 0.9865],
-    [0.0557, 0.9256],
+    [-0.0450, 0.9200],
+    [-0.0410, 0.9720],
+    [-0.0210, 0.9940],
+    [0.0210, 0.9940],
+    [0.0410, 0.9720],
+    [0.0450, 0.9200],
   ];
   // Exact +Z middle hole floor polygon: inner straight edge sits strictly at z = +0.8971 (ZERO felt overhang!)
   const midWellBase: Array<[number, number]> = [
-    [-0.0789, gz],
-    [-0.0789, 0.9022],
-    [-0.0557, 0.9256],
-    [-0.0427, 0.9865],
-    [-0.0225, 1.0047],
-    [0.0225, 1.0047],
-    [0.0427, 0.9865],
-    [0.0557, 0.9256],
-    [0.0789, 0.9022],
-    [0.0789, gz],
+    [-0.0620, gz],
+    [-0.0620, 0.9025],
+    [-0.0450, 0.9200],
+    [-0.0410, 0.9720],
+    [-0.0210, 0.9940],
+    [0.0210, 0.9940],
+    [0.0410, 0.9720],
+    [0.0450, 0.9200],
+    [0.0620, 0.9025],
+    [0.0620, gz],
   ];
 
   // Middle pockets mirrored across +Z and -Z
@@ -548,11 +561,13 @@ export function buildClubRoomAndTable(scene: Scene, assets: ProceduralAssets): B
     const arcPts: Array<[number, number]> = midArcBase.map(([x, z]) => [x, z * sz]);
     if (sz < 0) arcPts.reverse();
 
-    const fall = buildSweptProfileMesh(`midLeatherFall_${sz}`, arcPts, sz, leatherArchProfile, scene, 2.0, true);
+    const mCenter: [number, number] = [0, sz * 0.935];
+
+    const fall = buildSweptProfileMesh(`midLeatherFall_${sz}`, arcPts, sz, leatherArchProfile, scene, 2.0, true, mCenter);
     fall.material = leatherMat;
     fall.parent = root;
 
-    const collar = buildSweptProfileMesh(`midBrassCollar_${sz}`, arcPts, sz, brassArchProfile, scene, 1.5, true);
+    const collar = buildSweptProfileMesh(`midBrassCollar_${sz}`, arcPts, sz, brassArchProfile, scene, 1.5, true, mCenter);
     collar.material = brassMat;
     collar.parent = root;
 
@@ -567,13 +582,15 @@ export function buildClubRoomAndTable(scene: Scene, assets: ProceduralAssets): B
       sz,
       [[0.000, bedY + 0.032], [0.000, bedY - 0.14]],
       scene,
-      1.0
+      1.0,
+      false,
+      mCenter
     );
     dropWall.material = recessMat;
     dropWall.parent = root;
 
-    const netCup = MeshBuilder.CreateCylinder(`midNet_${sz}`, { diameterTop: 0.092, diameterBottom: 0.068, height: 0.24, tessellation: 14 }, scene);
-    netCup.position.set(0, bedY - 0.14, sz * 0.955);
+    const netCup = MeshBuilder.CreateCylinder(`midNet_${sz}`, { diameterTop: 0.080, diameterBottom: 0.060, height: 0.24, tessellation: 14 }, scene);
+    netCup.position.set(0, bedY - 0.14, sz * 0.946);
     netCup.material = netMat;
     netCup.parent = root;
   }
@@ -1071,8 +1088,11 @@ function buildCueStickMesh(
   mat.specularColor = new Color3(0.58, 0.50, 0.36);
   mat.specularPower = 72;
   mat.emissiveColor = isOpponent ? new Color3(0.06, 0.14, 0.20) : new Color3(0.06, 0.045, 0.03);
+  mat.backFaceCulling = false;
   if (isOpponent) mat.alpha = 0.78;
   mesh.material = mat;
   mesh.isPickable = false;
+  // Prevent near-plane/bounding-sphere frustum culling from hiding cue stick on any GPU/browser!
+  mesh.alwaysSelectAsActiveMesh = true;
   return mesh;
 }

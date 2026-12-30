@@ -252,17 +252,17 @@ export function buildSnookerTableMeshBody(): MeshBody {
   // Defined monotonically clockwise around the perimeter so inward normals point toward table center.
   const loop: Array<[number, number, 'sidehard' | 'sidesoft' | 'pocket']> = [
     // +Z long rail (from -X corner jaw toward +X corner jaw)
-    [-1.6714, 0.8966, 'sidehard'], // -> middle left jaw (-0.1026, 0.8966)
-    [-0.1026, 0.8966, 'sidehard'], // straight main rail
-    [-0.0789, 0.9022, 'sidehard'], // middle pocket left jaw curve 1
-    [-0.0557, 0.9256, 'sidesoft'], // curve 2
-    [-0.0427, 0.9865, 'pocket'],   // jaw throat -> pocket left cheek
-    [-0.0225, 1.0047, 'pocket'],   // pocket back left
-    [0.0225, 1.0047, 'pocket'],    // pocket back center
-    [0.0427, 0.9865, 'pocket'],    // pocket back right
-    [0.0557, 0.9256, 'sidesoft'],  // middle pocket right jaw curve 2
-    [0.0789, 0.9022, 'sidehard'],  // curve 1
-    [0.1026, 0.8966, 'sidehard'],  // straight main rail
+    [-1.6714, 0.8966, 'sidehard'], // -> middle left jaw (-0.0820, 0.8966)
+    [-0.0820, 0.8966, 'sidehard'], // straight main rail (WPBSA-tuned 164mm mouth flare, down from 205mm)
+    [-0.0620, 0.9025, 'sidehard'], // middle pocket left jaw curve 1 (124mm)
+    [-0.0450, 0.9200, 'sidesoft'], // jaw throat / fall (90mm = 1.71 ball Ø, standard tournament spec!)
+    [-0.0410, 0.9720, 'pocket'],   // jaw throat -> pocket left cheek (82mm)
+    [-0.0210, 0.9940, 'pocket'],   // pocket back left
+    [0.0210, 0.9940, 'pocket'],    // pocket back center
+    [0.0410, 0.9720, 'pocket'],    // pocket back right
+    [0.0450, 0.9200, 'sidesoft'],  // middle pocket right jaw curve 2
+    [0.0620, 0.9025, 'sidehard'],  // curve 1
+    [0.0820, 0.8966, 'sidehard'],  // straight main rail
     [1.6714, 0.8966, 'sidehard'],  // +Z,+X corner pocket jaw start
     [1.7056, 0.9000, 'sidesoft'],
     [1.7503, 0.9219, 'sidesoft'],
@@ -285,16 +285,16 @@ export function buildSnookerTableMeshBody(): MeshBody {
     [1.7056, -0.9000, 'sidehard'],
     // -Z long rail (from +X corner jaw toward -X corner jaw)
     [1.6714, -0.8966, 'sidehard'],
-    [0.1026, -0.8966, 'sidehard'],
-    [0.0789, -0.9022, 'sidehard'],
-    [0.0557, -0.9256, 'sidesoft'],
-    [0.0427, -0.9865, 'pocket'],
-    [0.0225, -1.0047, 'pocket'],
-    [-0.0225, -1.0047, 'pocket'],
-    [-0.0427, -0.9865, 'pocket'],
-    [-0.0557, -0.9256, 'sidesoft'],
-    [-0.0789, -0.9022, 'sidehard'],
-    [-0.1026, -0.8966, 'sidehard'],
+    [0.0820, -0.8966, 'sidehard'],
+    [0.0620, -0.9025, 'sidehard'],
+    [0.0450, -0.9200, 'sidesoft'],
+    [0.0410, -0.9720, 'pocket'],
+    [0.0210, -0.9940, 'pocket'],
+    [-0.0210, -0.9940, 'pocket'],
+    [-0.0410, -0.9720, 'pocket'],
+    [-0.0450, -0.9200, 'sidesoft'],
+    [-0.0620, -0.9025, 'sidehard'],
+    [-0.0820, -0.8966, 'sidehard'],
     [-1.6714, -0.8966, 'sidehard'],
     [-1.7056, -0.9000, 'sidesoft'],
     [-1.7503, -0.9219, 'sidesoft'],
@@ -341,11 +341,11 @@ export function buildSnookerTableMeshBody(): MeshBody {
     const isStraightRail = len > 1.0;
     if (isStraightRail) {
       flag = 'sidehard';
-    } else if (Math.abs(a[1]) > 0.995 && Math.abs(b[1]) > 0.995) {
+    } else if (Math.abs(a[1]) > 0.990 && Math.abs(b[1]) > 0.990) {
       flag = 'pocket';
     } else if (Math.abs(a[0]) > 1.825 && Math.abs(b[0]) > 1.825) {
       flag = 'pocket';
-    } else if (Math.abs(a[0]) < 0.045 && Math.abs(b[0]) < 0.045) {
+    } else if (Math.abs(a[0]) < 0.043 && Math.abs(b[0]) < 0.043) {
       flag = 'pocket';
     }
     segs.push({

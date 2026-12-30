@@ -41,21 +41,22 @@ interface Seat {
   disconnectTimer: NodeJS.Timeout | null;
 }
 
-const DISCONNECT_GRACE_MS = 60_000;
+const ROOM_IDLE_TTL_MS = 30 * 60 * 1000; // Keep rooms alive 30 min after last activity / disconnect!
 const SIM_TICK_MS = 16; // polling cadence; wall-clock accumulator guarantees exact 1.0x speed on Windows!
 const SNAPSHOT_EVERY_N_TICKS = 6; // ~10Hz catchup keyframes during motion
 const MAX_SIM_SECONDS = 35;
 
 function genRoomCode(existing: Set<string>): string {
+  // 4-char unambiguous uppercase alphanumeric code (32^4 = 1,048,576 combinations, no I/O/0/1)
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (let tries = 0; tries < 200; tries++) {
     let code = '';
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 4; i++) {
       code += alphabet[crypto.randomInt(0, alphabet.length)];
     }
     if (!existing.has(code)) return code;
   }
-  return String(Date.now()).slice(-6);
+  return String(Date.now()).slice(-4);
 }
 
 class MatchRoom {
@@ -74,6 +75,8 @@ class MatchRoom {
   private simTicks = 0;
   private rematchVotes = new Set<0 | 1>();
   private lastAimSend = [0, 0];
+  private idleTimer: NodeJS.Timeout | null = null;
+  public lastActivityAt = Date.now();
   private onEmpty: (code: string) => void;
 
   constructor(code: string, isQuickMatch: boolean, onEmpty: (code: string) => void) {
@@ -92,6 +95,29 @@ class MatchRoom {
         });
       }
     });
+    this.touchActivity();
+  }
+
+  public touchActivity(): void {
+    this.lastActivityAt = Date.now();
+    this.resetIdleTimer();
+  }
+
+  private resetIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    this.idleTimer = setTimeout(() => {
+      const anyConnected = this.seats.some((s) => s && s.connected);
+      const idleMs = Date.now() - this.lastActivityAt;
+      if (!anyConnected && idleMs >= ROOM_IDLE_TTL_MS - 100) {
+        this.cleanup();
+        this.onEmpty(this.code);
+      } else {
+        this.resetIdleTimer();
+      }
+    }, ROOM_IDLE_TTL_MS);
   }
 
   public addSeat(slot: 0 | 1, ws: WebSocket, displayName: string): Seat {
@@ -112,6 +138,7 @@ class MatchRoom {
       disconnectTimer: null,
     };
     this.seats[slot] = seat;
+    this.touchActivity();
     return seat;
   }
 
@@ -268,6 +295,7 @@ class MatchRoom {
     this.sim.fastForwardToSleep(0.1, 20);
     if (this.gContext.inHand > 1) this.gContext.inHand = 1;
     this.sim.save(true);
+    this.touchActivity();
     this.broadcast({
       type: 'respot_result',
       ok: true,
@@ -321,6 +349,7 @@ class MatchRoom {
 
     const seat = this.seats[slot];
     if (seat) seat.shootingCount++;
+    this.touchActivity();
 
     this.gState = GameState.SIMULATING;
     this.shotSeq++;
@@ -423,6 +452,7 @@ class MatchRoom {
 
   public handleConcede(slot: 0 | 1): void {
     if (this.status !== 'playing') return;
+    this.touchActivity();
     this.stopSimTimer();
     this.gContext.ballOn = BallOn.GAME_OVER;
     this.status = 'ended';
@@ -440,6 +470,7 @@ class MatchRoom {
 
   public handleRematch(slot: 0 | 1): void {
     if (this.status !== 'ended') return;
+    this.touchActivity();
     this.rematchVotes.add(slot);
     const votes = Array.from(this.rematchVotes);
     this.broadcast({ type: 'rematch_state', requestedBy: votes });
@@ -453,12 +484,14 @@ class MatchRoom {
     const now = Date.now();
     if (now - this.lastAimSend[slot] < 45) return; // ~20Hz throttle
     this.lastAimSend[slot] = now;
+    this.lastActivityAt = now;
     this.broadcast({ type: 'opponent_aim', fromSlot: slot, pose: msg.pose }, slot);
   }
 
   public handleSetName(slot: 0 | 1, rawName: string): void {
     const seat = this.seats[slot];
     if (!seat) return;
+    this.touchActivity();
     seat.displayName = sanitizeDisplayName(rawName);
     this.broadcast({ type: 'room_updated', room: this.getInfo() });
   }
@@ -468,12 +501,16 @@ class MatchRoom {
     if (!seat) return;
     seat.connected = false;
     seat.ws = null;
+    if (seat.disconnectTimer) {
+      clearTimeout(seat.disconnectTimer);
+      seat.disconnectTimer = null;
+    }
+    this.touchActivity();
     this.broadcast({ type: 'room_updated', room: this.getInfo() });
 
     const anyConnected = this.seats.some((s) => s && s.connected);
     if (!anyConnected) {
-      this.cleanup();
-      this.onEmpty(this.code);
+      // Keep the room alive for 30 min so both players can close their PCs & resume!
       return;
     }
 
@@ -481,23 +518,8 @@ class MatchRoom {
       this.broadcast({
         type: 'opponent_disconnected',
         slot,
-        graceSeconds: DISCONNECT_GRACE_MS / 1000,
+        graceSeconds: Math.round(ROOM_IDLE_TTL_MS / 1000),
       });
-      if (seat.disconnectTimer) clearTimeout(seat.disconnectTimer);
-      seat.disconnectTimer = setTimeout(() => {
-        if (!seat.connected) {
-          this.handleConcede(slot);
-          this.seats[slot] = null;
-          this.broadcast({ type: 'room_updated', room: this.getInfo() });
-          if (!this.seats.some((s) => s && s.connected)) {
-            this.cleanup();
-            this.onEmpty(this.code);
-          }
-        }
-      }, DISCONNECT_GRACE_MS);
-    } else {
-      this.seats[slot] = null;
-      this.broadcast({ type: 'room_updated', room: this.getInfo() });
     }
   }
 
@@ -510,6 +532,7 @@ class MatchRoom {
         }
         s.ws = ws;
         s.connected = true;
+        this.touchActivity();
         this.send(ws, {
           type: 'room_joined',
           room: this.getInfo(),
@@ -541,8 +564,9 @@ class MatchRoom {
       this.handleConcede(slot);
     }
     this.seats[slot] = null;
+    this.touchActivity();
     this.broadcast({ type: 'room_updated', room: this.getInfo() });
-    if (!this.seats.some((s) => s && s.connected)) {
+    if (!this.seats.some((s) => s !== null)) {
       this.cleanup();
       this.onEmpty(this.code);
     }
@@ -557,6 +581,10 @@ class MatchRoom {
 
   public cleanup(): void {
     this.stopSimTimer();
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
     for (const s of this.seats) {
       if (s?.disconnectTimer) clearTimeout(s.disconnectTimer);
     }
@@ -713,10 +741,11 @@ export class RoomManager {
       case 'quick_match': {
         this.leaveCurrentRoom(state);
         state.displayName = sanitizeDisplayName(msg.displayName);
-        // Find an existing waiting room (Quick Match or open 1/2 room) or create a waiting room so it shows in ACTIVE ROOMS!
+        // Find an existing waiting Quick Match room with an actively connected player
         let openRoom: MatchRoom | null = null;
         for (const r of this.rooms.values()) {
-          if (r.status === 'waiting' && r.isQuickMatch && (r.seats[0] === null || r.seats[1] === null)) {
+          const hasConnected = r.seats.some((s) => s && s.connected);
+          if (r.status === 'waiting' && r.isQuickMatch && hasConnected && (r.seats[0] === null || r.seats[1] === null)) {
             openRoom = r;
             break;
           }

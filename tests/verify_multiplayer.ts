@@ -115,7 +115,7 @@ async function run(): Promise<void> {
     c1.send({ type: 'create_room', displayName: 'Alice' });
     const r1Joined = await r1JoinedP;
     const code = r1Joined.room.code;
-    assert(code.length === 6, `Room code should be 6 chars, got ${code}`);
+    assert(code.length === 4, `Room code should be 4 chars, got ${code}`);
     assert(r1Joined.yourSlot === 0, 'Creator gets slot 0');
     console.log(`3) Room created: ${code}`);
 
@@ -265,6 +265,27 @@ async function run(): Promise<void> {
 
     c1.close();
     c2.close();
+    await new Promise((r) => setTimeout(r, 250));
+
+    // Verify 30-min persistent room survival: both closed -> room stays in /rooms & token reconnects!
+    const afterCloseRoomsRes = await fetch(`http://127.0.0.1:${PORT}/rooms`);
+    const afterCloseRooms = (await afterCloseRoomsRes.json()) as { rooms: Array<{ code: string }> };
+    assert(afterCloseRooms.rooms.some((r) => r.code === code), 'Room persists after both players disconnect');
+
+    // Verify /CODE SPA route fallback serves index.html
+    const spaRes = await fetch(`http://127.0.0.1:${PORT}/${code}`);
+    assert(spaRes.ok && (await spaRes.text()).includes('game-view'), '/CODE serves SPA index.html');
+
+    // Reconnect Alice using her saved token -> resumes match!
+    const c1Re = await TestClient.connect();
+    const reJoinP = c1Re.waitFor('room_joined');
+    const reGsP = c1Re.waitFor('game_start');
+    c1Re.send({ type: 'reconnect', code, token: r1Joined.reconnectToken });
+    const [reJoin, reGs] = await Promise.all([reJoinP, reGsP]);
+    assert(reJoin.yourSlot === 0 && reGs.room.code === code, 'Reconnected right back into persistent room');
+    c1Re.send({ type: 'leave_room' });
+    c1Re.close();
+    console.log('12) Persistent room + /CODE route + reconnect verified!');
 
     // Quick match test
     const q1 = await TestClient.connect();
@@ -276,11 +297,11 @@ async function run(): Promise<void> {
     const qgs2P = q2.waitFor('game_start');
     q2.send({ type: 'quick_match', displayName: 'Q2' });
     await Promise.all([qgs1P, qgs2P]);
-    console.log('12) Quick Match auto-paired & started!');
+    console.log('13) Quick Match auto-paired & started!');
     q1.close();
     q2.close();
 
-    console.log('\nALL 12 MULTIPLAYER E2E CHECKS PASSED!');
+    console.log('\nALL 13 MULTIPLAYER E2E CHECKS PASSED!');
   } finally {
     proc.kill();
   }

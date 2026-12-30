@@ -126,5 +126,5 @@ export function sanitizeDisplayName(raw: unknown): string {
 
 export function sanitizeRoomCode(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
 }
